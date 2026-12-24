@@ -83,6 +83,16 @@ All workflows using `-tags wiredtiger` first invoke the shared local action
 and exercises the storage backend on Linux, macOS and Windows. It uploads build
 outputs as artifacts; it never commits generated libraries or pushes to `main`.
 
+After a successful job, open its workflow run and use the download link in the
+job summary or the **Artifacts** section. GitHub sign-in is required. Artifact
+names include the version from `pkg/config/version.go` and the target platform,
+for example `lionsql-v0.98.0-windows-amd64.zip`. The executable inside also carries
+that name and version (`lionsql-v0.98.0-windows-amd64.exe`). Windows bundles include
+the source-built `wiredtiger.dll` and `WIREDTIGER-SOURCE.json` alongside it.
+Linux/macOS downloads contain a versioned `.tar.gz`; extract it to preserve the
+executable permission. Build artifacts are uploaded only after the storage tests
+pass, and remain available for the repository's configured retention period.
+
 The legacy multi-platform `scripts/release.sh` requires source-built native
 bundles for its cross targets. It checks their source revision and expected files
 with `--check-output <os>_<arch>` before linking. These local metadata checks are

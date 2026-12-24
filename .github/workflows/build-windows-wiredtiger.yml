@@ -11,6 +11,7 @@ on:
       - 'scripts/test_build_wiredtiger.py'
       - 'scripts/wiredtiger-source.json'
       - 'pkg/storage/wiredtiger/**'
+      - 'pkg/config/version.go'
       - 'go.mod'
       - 'go.sum'
   pull_request:
@@ -21,6 +22,7 @@ on:
       - 'scripts/test_build_wiredtiger.py'
       - 'scripts/wiredtiger-source.json'
       - 'pkg/storage/wiredtiger/**'
+      - 'pkg/config/version.go'
       - 'go.mod'
       - 'go.sum'
 
@@ -46,6 +48,32 @@ jobs:
           go-version-file: go.mod
           check-latest: true
 
+      - name: Determine artifact version and platform
+        id: artifact
+        shell: bash
+        run: |
+          version="$(sed -nE 's/^var Version = "([^"]+)".*/\1/p' pkg/config/version.go)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo 'Cannot read a valid version from pkg/config/version.go' >&2
+            exit 1
+          fi
+          case "$RUNNER_OS" in
+            Linux) platform=linux ;;
+            macOS) platform=darwin ;;
+            Windows) platform=windows ;;
+            *) echo "Unsupported runner OS: $RUNNER_OS" >&2; exit 1 ;;
+          esac
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64 ;;
+            ARM64) arch=arm64 ;;
+            *) echo "Unsupported runner architecture: $RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          {
+            printf 'version=%s\n' "$version"
+            printf 'name=lionsql-v%s-%s-%s\n' "$version" "$platform" "$arch"
+            printf 'target=%s_%s\n' "$platform" "$arch"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Test build script without network or compilers
         if: runner.os != 'Windows'
         shell: bash
@@ -66,33 +94,72 @@ jobs:
         shell: bash
         env:
           CGO_ENABLED: '1'
+          LIONSQL_VERSION: ${{ steps.artifact.outputs.version }}
         run: |
           mkdir -p bin
-          go build -tags wiredtiger -buildvcs=false -o bin/lionsql ./cmd/lionsql
+          go build -tags wiredtiger -buildvcs=false \
+            -ldflags "-X lionsql/pkg/config.Version=$LIONSQL_VERSION -X lionsql/pkg/config.GitCommit=$GITHUB_SHA" \
+            -o bin/lionsql ./cmd/lionsql
           go test -tags wiredtiger -count=1 -timeout 10m ./pkg/storage/wiredtiger/...
           ./bin/lionsql version
 
       - name: Build and test LionSQL (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          LIONSQL_VERSION: ${{ steps.artifact.outputs.version }}
         run: |
           $env:CGO_ENABLED = '1'
           $env:CC = 'gcc'
           $env:Path = "C:\msys64\mingw64\bin;" + $env:Path
           New-Item -ItemType Directory -Force -Path bin | Out-Null
-          go build -tags wiredtiger -buildvcs=false -o bin/lionsql.exe ./cmd/lionsql
+          $ldflags = "-X lionsql/pkg/config.Version=$env:LIONSQL_VERSION -X lionsql/pkg/config.GitCommit=$env:GITHUB_SHA"
+          go build -tags wiredtiger -buildvcs=false -ldflags $ldflags -o bin/lionsql.exe ./cmd/lionsql
           if ($LASTEXITCODE -ne 0) { throw 'LionSQL build failed' }
           go test -tags wiredtiger -count=1 -timeout 10m ./pkg/storage/wiredtiger/...
           if ($LASTEXITCODE -ne 0) { throw 'WiredTiger storage tests failed' }
           ./bin/lionsql.exe version
           if ($LASTEXITCODE -ne 0) { throw 'LionSQL version check failed' }
 
-      - name: Upload source build outputs
+      - name: Package Linux/macOS artifact
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
+          NATIVE_TARGET: ${{ steps.artifact.outputs.target }}
+        run: |
+          mkdir -p "dist/$ARTIFACT_NAME" upload
+          cp bin/lionsql "dist/$ARTIFACT_NAME/$ARTIFACT_NAME"
+          chmod +x "dist/$ARTIFACT_NAME/$ARTIFACT_NAME"
+          cp "pkg/storage/wiredtiger/lib/$NATIVE_TARGET/SOURCE.json" \
+            "dist/$ARTIFACT_NAME/WIREDTIGER-SOURCE.json"
+          # A tar preserves executable permissions through GitHub's ZIP download.
+          tar -czf "upload/$ARTIFACT_NAME.tar.gz" -C dist "$ARTIFACT_NAME"
+
+      - name: Package Windows artifact
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
+          NATIVE_TARGET: ${{ steps.artifact.outputs.target }}
+        run: |
+          New-Item -ItemType Directory -Force -Path upload | Out-Null
+          Copy-Item bin/lionsql.exe "upload/$env:ARTIFACT_NAME.exe"
+          Copy-Item "pkg/storage/wiredtiger/lib/$env:NATIVE_TARGET/wiredtiger.dll" upload/wiredtiger.dll
+          Copy-Item "pkg/storage/wiredtiger/lib/$env:NATIVE_TARGET/SOURCE.json" upload/WIREDTIGER-SOURCE.json
+
+      - name: Upload versioned source build artifact
+        id: upload
         uses: actions/upload-artifact@v4
         with:
-          name: lionsql-source-build-${{ matrix.os }}
+          name: ${{ steps.artifact.outputs.name }}
           if-no-files-found: error
-          path: |
-            bin/lionsql*
-            pkg/storage/wiredtiger/lib/**/SOURCE.json
-            pkg/storage/wiredtiger/lib/**/wiredtiger.dll
+          path: upload/
+
+      - name: Add artifact download to run summary
+        shell: bash
+        env:
+          ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          printf '[Download %s](%s)\n' "$ARTIFACT_NAME" "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
