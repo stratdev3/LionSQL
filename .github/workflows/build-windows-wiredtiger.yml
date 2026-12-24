@@ -3,7 +3,7 @@ name: Verify WiredTiger Source Builds
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, build-wiredtiger-from-source]
     paths:
       - '.github/actions/build-wiredtiger/**'
       - '.github/workflows/build-windows-wiredtiger.yml'
