@@ -3,14 +3,14 @@
 package wiredtiger
 
 /*
-#cgo darwin CFLAGS: -I/opt/homebrew/include -I/usr/local/include
-#cgo darwin LDFLAGS: -L/opt/homebrew/lib -L/usr/local/lib -lwiredtiger
+#cgo darwin,amd64 CFLAGS: -I${SRCDIR}/lib/darwin_amd64/include
+#cgo darwin,amd64 LDFLAGS: ${SRCDIR}/lib/darwin_amd64/libwiredtiger.a -lpthread -lm
+#cgo darwin,arm64 CFLAGS: -I${SRCDIR}/lib/darwin_arm64/include
+#cgo darwin,arm64 LDFLAGS: ${SRCDIR}/lib/darwin_arm64/libwiredtiger.a -lpthread -lm
 #cgo linux,amd64 CFLAGS: -I${SRCDIR}/lib/linux_amd64/include
 #cgo linux,amd64 LDFLAGS: ${SRCDIR}/lib/linux_amd64/libwiredtiger.a -lpthread -ldl -lm
 #cgo linux,arm64 CFLAGS: -I${SRCDIR}/lib/linux_arm64/include
 #cgo linux,arm64 LDFLAGS: ${SRCDIR}/lib/linux_arm64/libwiredtiger.a -lpthread -ldl -lm
-#cgo linux,!amd64,!arm64 CFLAGS: -I/usr/local/include -I/usr/include
-#cgo linux,!amd64,!arm64 LDFLAGS: -L/usr/local/lib -L/usr/lib -lwiredtiger
 #cgo windows,amd64 CFLAGS: -I${SRCDIR}/lib/windows_amd64/include
 
 #include <stdlib.h>

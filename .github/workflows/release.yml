@@ -20,8 +20,7 @@ on:
         default: false
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   build-darwin-arm64:
@@ -39,9 +38,8 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install WiredTiger via Homebrew
-        run: |
-          brew install wiredtiger
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
 
       - name: Compile macOS Binary with WiredTiger
         run: |
@@ -88,10 +86,8 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install WiredTiger Development Package
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwiredtiger-dev
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
 
       - name: Compile Linux Binary with WiredTiger
         run: |
@@ -155,6 +151,9 @@ jobs:
         with:
           go-version-file: 'go.mod'
           check-latest: true
+
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
 
       - name: Compile Windows Binary with WiredTiger
         run: |
@@ -232,6 +231,8 @@ jobs:
   publish-release:
     name: Publish Official Release with All 3 WT Binaries
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs:
       - build-darwin-arm64
       - build-linux-amd64

@@ -313,6 +313,15 @@ echo -e "[Gate 0.2] Verifying Zero-Tampering Oracle Test Invariant..."
 echo -e "${CLR_GREEN}Gate 0.2 OK: Zero .slt or oracle corpora modifications verified${CLR_RESET}"
 
 # Prepare release build metadata ldflags
+# Every target must have a bundle produced by the source builder. Native CI jobs
+# perform this step automatically; local cross-builds must prepare each target.
+for native_target in darwin_arm64 linux_amd64 windows_amd64; do
+    if ! python3 "${ROOT_DIR}/scripts/build_wiredtiger.py" --check-output "${native_target}"; then
+        echo "Missing/current-source WiredTiger bundle for ${native_target}. Build it on the target platform first; see doc/BUILD_FROM_SOURCE.md." >&2
+        exit 1
+    fi
+done
+
 RELEASE_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "dev")"
 RELEASE_BUILD_DATE="$(date +"%Y-%m-%d %H:%M:%S %Z")"
 RELEASE_LDFLAGS="-s -w -X 'lionsql/pkg/config.Version=${VER}' -X 'lionsql/pkg/config.GitCommit=${RELEASE_COMMIT}' -X 'lionsql/pkg/config.BuildDate=${RELEASE_BUILD_DATE}'"

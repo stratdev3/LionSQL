@@ -12,3 +12,5 @@ notes/
 test/
 tmp/
 .gemini/
+build/
+pkg/storage/wiredtiger/lib/
