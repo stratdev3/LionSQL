@@ -9,6 +9,7 @@ on:
       - '.github/workflows/build-windows-wiredtiger.yml'
       - 'scripts/build_wiredtiger*'
       - 'scripts/test_build_wiredtiger.py'
+      - 'scripts/verify_windows_standalone.ps1'
       - 'scripts/wiredtiger-source.json'
       - 'pkg/storage/wiredtiger/**'
       - 'pkg/config/version.go'
@@ -20,6 +21,7 @@ on:
       - '.github/workflows/build-windows-wiredtiger.yml'
       - 'scripts/build_wiredtiger*'
       - 'scripts/test_build_wiredtiger.py'
+      - 'scripts/verify_windows_standalone.ps1'
       - 'scripts/wiredtiger-source.json'
       - 'pkg/storage/wiredtiger/**'
       - 'pkg/config/version.go'
@@ -121,6 +123,11 @@ jobs:
           ./bin/lionsql.exe version
           if ($LASTEXITCODE -ne 0) { throw 'LionSQL version check failed' }
 
+      - name: Verify Windows executable without an adjacent DLL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/verify_windows_standalone.ps1 -BinaryPath bin/lionsql.exe
+
       - name: Package Linux/macOS artifact
         if: runner.os != 'Windows'
         shell: bash
@@ -141,12 +148,9 @@ jobs:
         shell: pwsh
         env:
           ARTIFACT_NAME: ${{ steps.artifact.outputs.name }}
-          NATIVE_TARGET: ${{ steps.artifact.outputs.target }}
         run: |
           New-Item -ItemType Directory -Force -Path upload | Out-Null
           Copy-Item bin/lionsql.exe "upload/$env:ARTIFACT_NAME.exe"
-          Copy-Item "pkg/storage/wiredtiger/lib/$env:NATIVE_TARGET/wiredtiger.dll" upload/wiredtiger.dll
-          Copy-Item "pkg/storage/wiredtiger/lib/$env:NATIVE_TARGET/SOURCE.json" upload/WIREDTIGER-SOURCE.json
 
       - name: Upload versioned source build artifact
         id: upload

@@ -67,7 +67,13 @@ if ($LASTEXITCODE -ne 0) { throw 'LionSQL build failed' }
 
 MSVC builds `wiredtiger.dll` with the static CRT. The Go executable embeds this
 newly built DLL. No MinGW import library is needed because LionSQL resolves the
-WiredTiger entry points dynamically. The release ZIP also includes this same DLL.
+WiredTiger entry points dynamically. The Windows ZIP contains only the executable;
+users do not need to supply a separate DLL. At startup, the executable extracts
+the embedded library to `%LOCALAPPDATA%\LionSQL\bin\wiredtiger.dll` when needed,
+then loads it from disk. This is a single-file distribution, not an in-memory DLL
+loader. CI checks extraction from the EXE in a fresh directory/cache and compares
+the extracted DLL with the one compiled from source. It also requires the native
+WiredTiger storage diagnostic to pass using that standalone executable.
 Windows ARM64 and cross-compilation of WiredTiger from Unix are not supported by
 this builder. Use the native Windows CI job for Windows release artifacts.
 
@@ -87,8 +93,8 @@ After a successful job, open its workflow run and use the download link in the
 job summary or the **Artifacts** section. GitHub sign-in is required. Artifact
 names include the version from `pkg/config/version.go` and the target platform,
 for example `lionsql-v0.98.0-windows-amd64.zip`. The executable inside also carries
-that name and version (`lionsql-v0.98.0-windows-amd64.exe`). Windows bundles include
-the source-built `wiredtiger.dll` and `WIREDTIGER-SOURCE.json` alongside it.
+that name and version (`lionsql-v0.98.0-windows-amd64.exe`). Windows downloads contain
+only that executable, with WiredTiger already embedded inside.
 Linux/macOS downloads contain a versioned `.tar.gz`; extract it to preserve the
 executable permission. Build artifacts are uploaded only after the storage tests
 pass, and remain available for the repository's configured retention period.
