@@ -18,6 +18,14 @@ FROM golang:1.26-bookworm AS builder
 
 WORKDIR /build
 
+# Build the native storage library from the pinned upstream source revision.
+# No precompiled WiredTiger files from the build context are accepted.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git ca-certificates cmake ninja-build build-essential python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/build_wiredtiger.py scripts/wiredtiger-source.json ./scripts/
+RUN python3 scripts/build_wiredtiger.py
+
 COPY go.mod go.sum ./
 RUN go mod download
 

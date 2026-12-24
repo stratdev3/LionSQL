@@ -1,0 +1,5 @@
+{
+  "repository": "https://github.com/wiredtiger/wiredtiger.git",
+  "version": "11.3.1",
+  "commit": "05c56015a42154ac8145366678a4f8eb419b5933"
+}

@@ -181,21 +181,24 @@ LionSQL overcomes the traditional database test oracle problem by coupling indep
 #### Prerequisites
 - **Supported Operating Systems**: **macOS**, **Linux** (officially supported), **Windows** (standalone binary available)
 - Go 1.26 or higher (Go 1.26+)
-- (Optional, for WiredTiger backend) `wiredtiger` development headers and libraries:
-  - macOS: `brew install wiredtiger`
-  - Linux (Ubuntu/Debian): `sudo apt-get install libwiredtiger-dev`
+- For the WiredTiger backend: Git, Python 3.10+, CMake, Ninja and a native C/C++
+  toolchain. Windows uses MSVC for WiredTiger and MinGW/GCC for Go's cgo wrapper.
+- WiredTiger is compiled from its pinned upstream sources. Do not install a
+  precompiled WiredTiger package. See [Building from source](doc/BUILD_FROM_SOURCE.md)
+  for prerequisites, Windows instructions and offline builds.
 
 #### Build Command
 
 ```bash
 # Build production single binary with WiredTiger support (macOS / Linux)
-go build -tags wiredtiger -buildvcs=false -o bin/lionsql ./cmd/lionsql
+python3 scripts/build_wiredtiger.py
+CGO_ENABLED=1 go build -tags wiredtiger -buildvcs=false -o bin/lionsql ./cmd/lionsql
 
 # Build pure-Go single binary (Zero Cgo dependency, runs everywhere)
 go build -buildvcs=false -o bin/lionsql ./cmd/lionsql
 
-# Build Windows standalone binary with WiredTiger support (requires MinGW / Windows Cgo + wiredtiger.dll)
-CGO_ENABLED=1 GOOS=windows GOARCH=amd64 go build -tags wiredtiger -buildvcs=false -o bin/lionsql.exe ./cmd/lionsql
+# Windows: first build WiredTiger in an x64 MSVC developer shell, then use
+# the PowerShell commands in doc/BUILD_FROM_SOURCE.md to build LionSQL.
 ```
 
 ### 2. Starting the Server

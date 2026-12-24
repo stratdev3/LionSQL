@@ -8,11 +8,14 @@ Thank you for your interest in contributing to LionSQL! This guide explains our 
 
 - **Go**: Version 1.26 or higher (Go 1.26+).
 - **WiredTiger (Optional for Cgo production backend)**:
-  - macOS: `brew install wiredtiger`
-  - Ubuntu/Debian: `sudo apt-get install libwiredtiger-dev`
+  - Install/approve Git, Python 3.10+, CMake, Ninja and a native C/C++ toolchain.
+  - Run `python3 scripts/build_wiredtiger.py` before a WiredTiger build or test.
+  - On Windows, use an x64 MSVC developer shell and `python` instead of `python3`.
+  - Do not commit generated native libraries or headers. See
+    [Building from source](doc/BUILD_FROM_SOURCE.md) for platform-specific details.
 - Note: LionSQL can also be built and developed in pure Go without WiredTiger or Cgo:
   ```bash
-  go build -buildvcs=false -o bin/server ./cmd/server
+  go build -buildvcs=false -o bin/lionsql ./cmd/lionsql
   ```
 
 ---

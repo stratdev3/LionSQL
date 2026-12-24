@@ -5,11 +5,10 @@ bin/
 *.so
 *.dylib
 
-# Allow vendored native libraries for cgo
-!pkg/storage/wiredtiger/lib/**/wiredtiger.dll
-!pkg/storage/wiredtiger/lib/**/*.dll
-!pkg/storage/wiredtiger/lib/**/*.so
-!pkg/storage/wiredtiger/lib/**/*.dylib
+# WiredTiger libraries and headers are built from source, never committed.
+/pkg/storage/wiredtiger/lib/
+/build/wiredtiger/
+__pycache__/
 
 # Test artifacts
 *.out

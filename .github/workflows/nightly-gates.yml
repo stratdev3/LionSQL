@@ -27,10 +27,8 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install WiredTiger Development Package
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwiredtiger-dev
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
 
       - name: Gate 0.2 - Zero-Tampering Oracle Check
         run: bash scripts/verify_no_slt_mutation.sh
@@ -58,10 +56,13 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install WiredTiger and CLI Test Dependencies
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
+
+      - name: Install CLI Test Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwiredtiger-dev postgresql-client netcat-openbsd
+          sudo apt-get install -y postgresql-client netcat-openbsd
 
       - name: Build WiredTiger Binaries (Gates 2-3)
         run: |
@@ -117,10 +118,8 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install WiredTiger Development Package
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwiredtiger-dev
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
 
       - name: Build WiredTiger Binaries (Gates 4-5)
         run: |
@@ -159,10 +158,13 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install WiredTiger and CLI Test Dependencies
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
+
+      - name: Install CLI Test Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwiredtiger-dev netcat-openbsd
+          sudo apt-get install -y netcat-openbsd
 
       - name: Build WiredTiger Binaries (Gate 6)
         run: |

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [ "$#" -lt 3 ]; then
-    echo "usage: $0 <version> <darwin_arm64_sha256> <linux_amd64_sha256> [out_path]" >&2
+    echo "usage: $0 <version> <darwin_arm64_sha256> <linux_amd64_sha256> [out_path] [asset_prefix] [repository]" >&2
     exit 2
 fi
 
@@ -10,6 +10,9 @@ VER="${1#v}"
 DARWIN_SHA="$2"
 LINUX_SHA="$3"
 OUT_PATH="${4:-Formula/lionsql.rb}"
+# Keep the legacy local release script compatible with unversioned assets.
+ASSET_PREFIX="${5:-lionsql}"
+REPOSITORY="${6:-MaroShim/LionSQL}"
 
 mkdir -p "$(dirname "${OUT_PATH}")"
 TMP_PATH="${OUT_PATH}.tmp"
@@ -17,28 +20,28 @@ TMP_PATH="${OUT_PATH}.tmp"
 cat > "${TMP_PATH}" <<EOF
 class Lionsql < Formula
   desc "Autonomous high-concurrency embedded OLTP database engine (PGWire & TDS)"
-  homepage "https://github.com/MaroShim/LionSQL"
+  homepage "https://github.com/${REPOSITORY}"
   version "${VER}"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/MaroShim/LionSQL/releases/download/v${VER}/lionsql-darwin-arm64"
+      url "https://github.com/${REPOSITORY}/releases/download/v${VER}/${ASSET_PREFIX}-darwin-arm64"
       sha256 "${DARWIN_SHA}"
 
       def install
-        bin.install "lionsql-darwin-arm64" => "lionsql"
+        bin.install "${ASSET_PREFIX}-darwin-arm64" => "lionsql"
       end
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/MaroShim/LionSQL/releases/download/v${VER}/lionsql-linux-amd64"
+      url "https://github.com/${REPOSITORY}/releases/download/v${VER}/${ASSET_PREFIX}-linux-amd64"
       sha256 "${LINUX_SHA}"
 
       def install
-        bin.install "lionsql-linux-amd64" => "lionsql"
+        bin.install "${ASSET_PREFIX}-linux-amd64" => "lionsql"
       end
     end
   end

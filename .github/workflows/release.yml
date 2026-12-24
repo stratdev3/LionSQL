@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v0.94.0)'
+        description: 'Release version (e.g. v0.99.2); defaults to the selected Git tag or pkg/config/version.go'
         required: false
         default: ''
       draft:
@@ -20,18 +20,55 @@ on:
         default: false
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  build-darwin-arm64:
-    name: Build macOS arm64 (WiredTiger Cgo)
-    runs-on: macos-latest
+  prepare-release:
+    name: Resolve release version and source commit
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      build_date: ${{ steps.release.outputs.build_date }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+      stable: ${{ steps.release.outputs.stable }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Test release version resolution
+        run: python3 -m unittest discover -s scripts -p 'test_release_metadata.py' -v
+
+      - name: Resolve shared release metadata
+        id: release
+        env:
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: python3 scripts/release_metadata.py
+
+  build-darwin-arm64:
+    name: Build macOS arm64 (WiredTiger Cgo)
+    needs: prepare-release
+    runs-on: macos-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.prepare-release.outputs.commit }}
+      RELEASE_BUILD_DATE: ${{ needs.prepare-release.outputs.build_date }}
+      ARTIFACT_NAME: lionsql-${{ needs.prepare-release.outputs.tag }}-darwin-arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare-release.outputs.commit }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -39,48 +76,45 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install WiredTiger via Homebrew
-        run: |
-          brew install wiredtiger
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
 
       - name: Compile macOS Binary with WiredTiger
         run: |
-          TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
-            TAG="${{ inputs.tag_name }}"
-          fi
-          if [ -z "$TAG" ]; then
-            TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.94.0")"
-          fi
-          VER="${TAG#v}"
-          COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "dev")"
-          BUILD_DATE="$(date +"%Y-%m-%d %H:%M:%S %Z")"
-          LDFLAGS="-s -w -X 'lionsql/pkg/config.Version=${VER}' -X 'lionsql/pkg/config.GitCommit=${COMMIT}' -X 'lionsql/pkg/config.BuildDate=${BUILD_DATE}'"
+          LDFLAGS="-s -w -X 'lionsql/pkg/config.Version=${RELEASE_VERSION}' -X 'lionsql/pkg/config.GitCommit=${RELEASE_COMMIT}' -X 'lionsql/pkg/config.BuildDate=${RELEASE_BUILD_DATE}'"
 
           mkdir -p bin
-          echo "Building bin/lionsql-darwin-arm64 with WiredTiger (Version: ${VER}, Commit: ${COMMIT})..."
-          go build -tags wiredtiger -ldflags "${LDFLAGS}" -buildvcs=false -o bin/lionsql-darwin-arm64 ./cmd/lionsql
+          echo "Building bin/${ARTIFACT_NAME} with WiredTiger (Version: ${RELEASE_VERSION}, Commit: ${RELEASE_COMMIT})..."
+          CGO_ENABLED=1 go build -tags wiredtiger -ldflags "${LDFLAGS}" -buildvcs=false -o "bin/${ARTIFACT_NAME}" ./cmd/lionsql
 
       - name: Verify macOS Binary
         run: |
-          chmod +x bin/lionsql-darwin-arm64
-          ./bin/lionsql-darwin-arm64 version
+          chmod +x "bin/${ARTIFACT_NAME}"
+          "./bin/${ARTIFACT_NAME}" version | tee bin/version.txt
+          grep -F "LionSQL v${RELEASE_VERSION} (" bin/version.txt
 
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lionsql-darwin-arm64
-          path: bin/lionsql-darwin-arm64
+          name: ${{ env.ARTIFACT_NAME }}
+          path: bin/${{ env.ARTIFACT_NAME }}
           if-no-files-found: error
 
   build-linux-amd64:
     name: Build Linux amd64 (WiredTiger Cgo)
+    needs: prepare-release
     runs-on: ubuntu-22.04
+    env:
+      RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.prepare-release.outputs.commit }}
+      RELEASE_BUILD_DATE: ${{ needs.prepare-release.outputs.build_date }}
+      ARTIFACT_NAME: lionsql-${{ needs.prepare-release.outputs.tag }}-linux-amd64
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare-release.outputs.commit }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -88,59 +122,46 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install WiredTiger Development Package
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwiredtiger-dev
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
 
       - name: Compile Linux Binary with WiredTiger
         run: |
-          TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
-            TAG="${{ inputs.tag_name }}"
-          fi
-          if [ -z "$TAG" ]; then
-            TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.94.0")"
-          fi
-          VER="${TAG#v}"
-          COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "dev")"
-          BUILD_DATE="$(date +"%Y-%m-%d %H:%M:%S %Z")"
-          LDFLAGS="-s -w -X 'lionsql/pkg/config.Version=${VER}' -X 'lionsql/pkg/config.GitCommit=${COMMIT}' -X 'lionsql/pkg/config.BuildDate=${BUILD_DATE}'"
+          LDFLAGS="-s -w -X 'lionsql/pkg/config.Version=${RELEASE_VERSION}' -X 'lionsql/pkg/config.GitCommit=${RELEASE_COMMIT}' -X 'lionsql/pkg/config.BuildDate=${RELEASE_BUILD_DATE}'"
 
           mkdir -p bin
-          echo "Building bin/lionsql-linux-amd64 with WiredTiger (Version: ${VER}, Commit: ${COMMIT})..."
-          CGO_ENABLED=1 go build -tags wiredtiger -ldflags "${LDFLAGS}" -buildvcs=false -o bin/lionsql-linux-amd64 ./cmd/lionsql
+          echo "Building bin/${ARTIFACT_NAME} with WiredTiger (Version: ${RELEASE_VERSION}, Commit: ${RELEASE_COMMIT})..."
+          CGO_ENABLED=1 go build -tags wiredtiger -ldflags "${LDFLAGS}" -buildvcs=false -o "bin/${ARTIFACT_NAME}" ./cmd/lionsql
 
       - name: Verify Linux Binary
         run: |
-          chmod +x bin/lionsql-linux-amd64
-          ./bin/lionsql-linux-amd64 version
+          chmod +x "bin/${ARTIFACT_NAME}"
+          "./bin/${ARTIFACT_NAME}" version | tee bin/version.txt
+          grep -F "LionSQL v${RELEASE_VERSION} (" bin/version.txt
 
       - name: Package Debian (.deb) Bundle
         run: |
-          TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
-            TAG="${{ inputs.tag_name }}"
-          fi
-          if [ -z "$TAG" ]; then
-            TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.94.0")"
-          fi
-          VER="${TAG#v}"
-          go run ./cmd/debpkg -version "${VER}" -arch amd64 -bin bin/lionsql-linux-amd64 -out "bin/lionsql_${VER}_amd64.deb"
-          dpkg-deb --info "bin/lionsql_${VER}_amd64.deb"
+          go run ./cmd/debpkg -version "${RELEASE_VERSION}" -arch amd64 -bin "bin/${ARTIFACT_NAME}" -out "bin/lionsql_${RELEASE_VERSION}_amd64.deb"
+          dpkg-deb --info "bin/lionsql_${RELEASE_VERSION}_amd64.deb"
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lionsql-linux-amd64
+          name: ${{ env.ARTIFACT_NAME }}
           path: |
-            bin/lionsql-linux-amd64
-            bin/lionsql_*_amd64.deb
+            bin/${{ env.ARTIFACT_NAME }}
+            bin/lionsql_${{ env.RELEASE_VERSION }}_amd64.deb
           if-no-files-found: error
 
   build-windows-amd64:
     name: Build Windows amd64 (WiredTiger Cgo)
+    needs: prepare-release
     runs-on: windows-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.prepare-release.outputs.commit }}
+      RELEASE_BUILD_DATE: ${{ needs.prepare-release.outputs.build_date }}
+      ARTIFACT_NAME: lionsql-${{ needs.prepare-release.outputs.tag }}-windows-amd64
     defaults:
       run:
         shell: pwsh
@@ -149,6 +170,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare-release.outputs.commit }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -156,21 +178,12 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
+      - name: Build WiredTiger from source
+        uses: ./.github/actions/build-wiredtiger
+
       - name: Compile Windows Binary with WiredTiger
         run: |
-          $tag = "${{ github.ref_name }}"
-          if (-not $tag -or $tag -eq "main") {
-            $tag = "${{ inputs.tag_name }}"
-          }
-          if (-not $tag) {
-            $tag = $(git describe --tags --abbrev=0 2>$null)
-            if (-not $tag) { $tag = "v0.94.0" }
-          }
-          $ver = $tag.TrimStart("v")
-          $commit = $(git rev-parse --short HEAD 2>$null)
-          if (-not $commit) { $commit = "dev" }
-          $buildDate = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss KST")
-          $ldflags = "-s -w -X 'lionsql/pkg/config.Version=$ver' -X 'lionsql/pkg/config.GitCommit=$commit' -X 'lionsql/pkg/config.BuildDate=$buildDate'"
+          $ldflags = "-s -w -X 'lionsql/pkg/config.Version=$env:RELEASE_VERSION' -X 'lionsql/pkg/config.GitCommit=$env:RELEASE_COMMIT' -X 'lionsql/pkg/config.BuildDate=$env:RELEASE_BUILD_DATE'"
 
           $env:CGO_ENABLED = "1"
           $env:GOOS = "windows"
@@ -179,79 +192,69 @@ jobs:
           $env:Path = "C:\msys64\mingw64\bin;C:\Program Files\Git\mingw64\bin;" + $env:Path
 
           New-Item -ItemType Directory -Force -Path bin | Out-Null
-          Write-Host "Building bin/lionsql-windows-amd64.exe with WiredTiger (Version: $ver, Commit: $commit)..."
-          go build -tags wiredtiger -v -ldflags "$ldflags" -buildvcs=false -o bin/lionsql-windows-amd64.exe ./cmd/lionsql
+          Write-Host "Building bin/$env:ARTIFACT_NAME.exe with WiredTiger (Version: $env:RELEASE_VERSION, Commit: $env:RELEASE_COMMIT)..."
+          go build -tags wiredtiger -v -ldflags "$ldflags" -buildvcs=false -o "bin/$env:ARTIFACT_NAME.exe" ./cmd/lionsql
           if ($LASTEXITCODE -ne 0) { throw "go build failed with exit code $LASTEXITCODE" }
 
-          # Copy wiredtiger.dll to bin/ for archive packaging
-          Copy-Item pkg/storage/wiredtiger/lib/windows_amd64/wiredtiger.dll bin/ -Force
-
-      - name: Verify Windows Standalone Execution & Self-Extraction
+      - name: Verify Windows Binary Version
         run: |
-          # 1. Test standalone execution in isolated directory without wiredtiger.dll
-          $tempTestDir = Join-Path $env:TEMP ("lionsql_standalone_test_" + [Guid]::NewGuid().ToString())
-          New-Item -ItemType Directory -Force -Path $tempTestDir | Out-Null
-          Copy-Item bin/lionsql-windows-amd64.exe $tempTestDir/lionsql.exe
-
-          Write-Host "Verifying standalone execution in isolated directory without wiredtiger.dll..."
-          & "$tempTestDir/lionsql.exe" version
-          if ($LASTEXITCODE -ne 0) { throw "Standalone isolated version execution failed with exit code $LASTEXITCODE" }
-
-          & "$tempTestDir/lionsql.exe" doctor
-          if ($LASTEXITCODE -ne 0) { throw "Standalone isolated doctor execution failed with exit code $LASTEXITCODE" }
-
-          # Verify that wiredtiger.dll was extracted to %LOCALAPPDATA%\LionSQL\bin\wiredtiger.dll
-          $extractedDLL = Join-Path $env:LOCALAPPDATA "LionSQL\bin\wiredtiger.dll"
-          if (Test-Path $extractedDLL) {
-            Write-Host "SUCCESS: Auto-extracted wiredtiger.dll verified at $extractedDLL"
-          } else {
-            Write-Host "NOTE: wiredtiger.dll not in LOCALAPPDATA (might be loaded from system)"
+          $versionOutput = & "./bin/$env:ARTIFACT_NAME.exe" version
+          if ($LASTEXITCODE -ne 0) { throw 'LionSQL version check failed' }
+          $versionOutput | Write-Host
+          if (-not ($versionOutput -join "`n").Contains("LionSQL v$env:RELEASE_VERSION (")) {
+            throw 'The executable version does not match the release version'
           }
 
-          Remove-Item -Recurse -Force $tempTestDir
-
-          # 2. Test in bin directory
-          ./bin/lionsql-windows-amd64.exe version
-          ./bin/lionsql-windows-amd64.exe doctor
-
-      - name: Package Windows Release Bundle
-        run: |
-          # Package both lionsql-windows-amd64.exe and wiredtiger.dll together
-          Compress-Archive -Path bin/lionsql-windows-amd64.exe, bin/wiredtiger.dll -DestinationPath bin/lionsql-windows-amd64.zip -Force
+      - name: Verify Windows Standalone Execution & Self-Extraction
+        run: ./scripts/verify_windows_standalone.ps1 -BinaryPath "bin/$env:ARTIFACT_NAME.exe"
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lionsql-windows-amd64
-          path: |
-            bin/lionsql-windows-amd64.exe
-            bin/wiredtiger.dll
-            bin/lionsql-windows-amd64.zip
+          name: ${{ env.ARTIFACT_NAME }}
+          # upload-artifact creates the ZIP; include only the standalone executable.
+          path: bin/${{ env.ARTIFACT_NAME }}.exe
           if-no-files-found: error
 
   publish-release:
     name: Publish Official Release with All 3 WT Binaries
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs:
+      - prepare-release
       - build-darwin-arm64
       - build-linux-amd64
       - build-windows-amd64
+    env:
+      RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.prepare-release.outputs.commit }}
+      RELEASE_PRERELEASE: ${{ needs.prepare-release.outputs.prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare-release.outputs.commit }}
 
       - name: Download all built binaries
         uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: lionsql-${{ needs.prepare-release.outputs.tag }}-*
           merge-multiple: true
+
+      - name: Package Windows Release Bundle
+        run: |
+          # Create the release asset after download to avoid nesting ZIPs in the build artifact.
+          cd dist
+          python3 -m zipfile -c "lionsql-${RELEASE_TAG}-windows-amd64.zip" "lionsql-${RELEASE_TAG}-windows-amd64.exe"
 
       - name: Compute SHA-256 Checksums
         run: |
           cd dist
-          chmod +x lionsql-darwin-arm64 lionsql-linux-amd64 || true
+          chmod +x "lionsql-${RELEASE_TAG}-darwin-arm64" "lionsql-${RELEASE_TAG}-linux-amd64"
           find . -maxdepth 1 -type f ! -name "SHA256SUMS.txt" -exec sha256sum {} + | sort > SHA256SUMS.txt
           echo "Generated SHA-256 Checksums:"
           cat SHA256SUMS.txt
@@ -259,35 +262,29 @@ jobs:
       - name: Publish or Update GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_DRAFT: ${{ inputs.draft }}
         run: |
-          TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
-            TAG="${{ inputs.tag_name }}"
-          fi
-          if [ -z "$TAG" ]; then
-            TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.94.0")"
+          TAG="$RELEASE_TAG"
+          VER="$RELEASE_VERSION"
+
+          RELEASE_FLAGS=()
+          if [ "$RELEASE_PRERELEASE" = "true" ]; then
+            RELEASE_FLAGS+=(--prerelease)
           fi
 
-          PRERELEASE_FLAG=""
-          if [[ "$TAG" =~ (beta|alpha|rc) ]] || [ "${{ inputs.prerelease }}" = "true" ]; then
-            PRERELEASE_FLAG="--prerelease"
-          fi
-
-          DRAFT_FLAG=""
-          if [ "${{ inputs.draft }}" = "true" ]; then
-            DRAFT_FLAG="--draft"
+          if [ "$RELEASE_DRAFT" = "true" ]; then
+            RELEASE_FLAGS+=(--draft)
           fi
 
           echo "Target Release Tag: ${TAG}"
 
           # Prepare release notes with Detailed Changelog Delta if available
-          NOTES_OPT=""
+          NOTES_ARGS=(--generate-notes)
           NOTES_DOC="notes/release_notes/RELEASE_NOTES_${TAG}.md"
           FINAL_NOTES_FILE=""
           if [ -f "${NOTES_DOC}" ]; then
             FINAL_NOTES_FILE="$(mktemp)"
             cat "${NOTES_DOC}" > "${FINAL_NOTES_FILE}"
-            VER="${TAG#v}"
             if grep -q "## \[${VER}\]" CHANGELOG.md; then
               CHANGELOG_DELTA="$(awk -v ver="## [${VER}]" '
                 index($0, ver) > 0 { p=1; next }
@@ -298,53 +295,38 @@ jobs:
                 printf "\n\n---\n\n<details>\n<summary><b>Detailed Changelog Delta</b></summary>\n\n%s\n\n</details>\n" "${CHANGELOG_DELTA}" >> "${FINAL_NOTES_FILE}"
               fi
             fi
-            NOTES_OPT="--notes-file ${FINAL_NOTES_FILE}"
-          else
-            NOTES_OPT="--generate-notes"
+            NOTES_ARGS=(--notes-file "${FINAL_NOTES_FILE}")
           fi
 
           # If release already exists (e.g. created by release.sh or pre-existing), upload/clobber assets & update notes
           if gh release view "${TAG}" >/dev/null 2>&1; then
             echo "Release ${TAG} exists. Uploading official WT release assets..."
             gh release upload "${TAG}" dist/* --clobber
-            if [ -n "${NOTES_OPT}" ]; then
-              gh release edit "${TAG}" ${NOTES_OPT}
+            if [ -n "${FINAL_NOTES_FILE}" ]; then
+              gh release edit "${TAG}" --notes-file "${FINAL_NOTES_FILE}"
             fi
           else
             echo "Creating new GitHub Release ${TAG}..."
-            gh release create "${TAG}" dist/* --title "LionSQL ${TAG}" ${NOTES_OPT} ${PRERELEASE_FLAG} ${DRAFT_FLAG}
+            gh release create "${TAG}" dist/* --target "$RELEASE_COMMIT" --title "LionSQL ${TAG}" "${NOTES_ARGS[@]}" "${RELEASE_FLAGS[@]}"
           fi
           [ -n "${FINAL_NOTES_FILE}" ] && rm -f "${FINAL_NOTES_FILE}"
           echo "GitHub Release ${TAG} assets successfully synchronized."
 
       - name: Update Homebrew Formula and Tap
+        if: needs.prepare-release.outputs.stable == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
-            TAG="${{ inputs.tag_name }}"
-          fi
-          if [ -z "$TAG" ]; then
-            TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "")"
-          fi
-          if [ -z "$TAG" ]; then
-            echo "Skipping Homebrew update: no release tag resolved."
-            exit 0
-          fi
-          if [[ "$TAG" =~ (beta|alpha|rc) ]] || [ "${{ inputs.prerelease }}" = "true" ] || [ "${{ inputs.draft }}" = "true" ]; then
-            echo "Skipping Homebrew update for prerelease/draft ${TAG}."
-            exit 0
-          fi
-          if [ ! -f "dist/lionsql-darwin-arm64" ] || [ ! -f "dist/lionsql-linux-amd64" ]; then
-            echo "Skipping Homebrew update: missing darwin-arm64 or linux-amd64 binary in dist/."
-            exit 0
-          fi
+          TAG="$RELEASE_TAG"
+          VER="$RELEASE_VERSION"
+          DARWIN_SHA="$(sha256sum "dist/lionsql-${TAG}-darwin-arm64" | awk '{print $1}')"
+          LINUX_SHA="$(sha256sum "dist/lionsql-${TAG}-linux-amd64" | awk '{print $1}')"
 
-          VER="${TAG#v}"
-          DARWIN_SHA="$(sha256sum dist/lionsql-darwin-arm64 | awk '{print $1}')"
-          LINUX_SHA="$(sha256sum dist/lionsql-linux-amd64 | awk '{print $1}')"
+          # Use the generator from the built commit before switching to main.
+          GENERATED_FORMULA="$(mktemp)"
+          bash scripts/gen_homebrew_formula.sh "${VER}" "${DARWIN_SHA}" "${LINUX_SHA}" \
+            "$GENERATED_FORMULA" "lionsql-${TAG}" "$GITHUB_REPOSITORY"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -352,7 +334,8 @@ jobs:
           # 1. Keep in-repo Formula/lionsql.rb synchronized on main
           git fetch origin main
           git checkout -B main origin/main
-          bash scripts/gen_homebrew_formula.sh "${VER}" "${DARWIN_SHA}" "${LINUX_SHA}" Formula/lionsql.rb
+          cp "$GENERATED_FORMULA" Formula/lionsql.rb
+          rm -f "$GENERATED_FORMULA"
           if ! git diff --quiet Formula/lionsql.rb; then
             git add Formula/lionsql.rb
             git commit -m "chore(formula): update lionsql to ${TAG}"
@@ -385,9 +368,11 @@ jobs:
           fi
 
   build-and-push-docker:
-    name: Build & Push Official Docker Image (Alpine Multi-Arch)
+    name: Build & Push Official Docker Image (Multi-Arch)
     runs-on: ubuntu-latest
+    if: ${{ !inputs.draft }}
     needs:
+      - prepare-release
       - publish-release
     permissions:
       contents: read
@@ -397,6 +382,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ needs.prepare-release.outputs.commit }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -416,27 +402,14 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'rc') }}
-
-      - name: Determine Build Information
-        id: info
-        run: |
-          TAG="${{ github.ref_name }}"
-          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
-            TAG="${{ inputs.tag_name }}"
-          fi
-          if [ -z "$TAG" ]; then
-            TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.94.0")"
-          fi
-          VER="${TAG#v}"
-          COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo "dev")"
-          BUILD_DATE="$(date -u +"%Y-%m-%d %H:%M:%S UTC")"
-          echo "version=${VER}" >> $GITHUB_OUTPUT
-          echo "commit=${COMMIT}" >> $GITHUB_OUTPUT
-          echo "build_date=${BUILD_DATE}" >> $GITHUB_OUTPUT
+            type=raw,value=${{ needs.prepare-release.outputs.version }},priority=1000
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.prepare-release.outputs.version }},enable=${{ needs.prepare-release.outputs.stable }}
+            type=raw,value=latest,enable=${{ needs.prepare-release.outputs.stable }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.prepare-release.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.prepare-release.outputs.commit }}
 
       - name: Build and Push Multi-Arch Docker Image
         uses: docker/build-push-action@v5
@@ -448,6 +421,6 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            VERSION=${{ steps.info.outputs.version }}
-            COMMIT=${{ steps.info.outputs.commit }}
-            BUILD_DATE=${{ steps.info.outputs.build_date }}
+            VERSION=${{ needs.prepare-release.outputs.version }}
+            COMMIT=${{ needs.prepare-release.outputs.commit }}
+            BUILD_DATE=${{ needs.prepare-release.outputs.build_date }}
