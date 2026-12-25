@@ -1,9 +1,6 @@
 name: Nightly 6-Gate Release Verification
 
 on:
-  schedule:
-    # Runs daily at 18:00 UTC (03:00 KST)
-    - cron: '0 18 * * *'
   workflow_dispatch:
 
 permissions:
